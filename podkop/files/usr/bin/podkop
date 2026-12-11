@@ -112,8 +112,6 @@ start_main() {
 
     check_requirements
 
-    migration
-
     config_foreach process_validate_service "section"
 
     br_netfilter_disable
@@ -256,11 +254,7 @@ restart() {
     start
 }
 
-# Migrations and validation funcs
-migration() {
-    :
-}
-
+# Validation funcs
 validate_service() {
     local service="$1"
 
@@ -1651,16 +1645,6 @@ get_sections_by_connection_type() {
     uci show podkop | grep "\.connection_type='$connection_type'" | cut -d'.' -f2
 }
 
-section_by_connection_type_exists() {
-    local connection_type="$1"
-
-    if uci show podkop | grep -q "\.connection_type='$connection_type'"; then
-        return 0
-    else
-        return 1
-    fi
-}
-
 section_has_enabled_lists() {
     local section="$1"
     local community_lists user_domain_list_type user_subnet_list_type local_domain_lists local_subnet_lists \
@@ -1980,7 +1964,7 @@ get_system_info() {
 
     podkop_version="$PODKOP_VERSION"
 
-    podkop_latest_version=$(curl -m 3 -s https://api.github.com/repos/itdoginfo/podkop/releases/latest | grep '"tag_name":' | cut -d'"' -f4)
+    podkop_latest_version=$(curl -m 3 -s https://api.github.com/repos/mistek131995/podkop-next/releases/latest | grep '"tag_name":' | cut -d'"' -f4)
     [ -z "$podkop_latest_version" ] && podkop_latest_version="unknown"
 
     if [ -f /www/luci-static/resources/view/podkop/main.js ]; then

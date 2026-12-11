@@ -12,10 +12,6 @@ is_ipv4_cidr() {
     [[ "$ip" =~ $regex ]]
 }
 
-is_ipv4_ip_or_ipv4_cidr() {
-    is_ipv4 "$1" || is_ipv4_cidr "$1"
-}
-
 is_domain() {
     local str="$1"
     local regex='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$'
@@ -28,16 +24,6 @@ is_domain_suffix() {
     local normalized="${str#.}"
 
     is_domain "$normalized"
-}
-
-# Checks if the given string is a valid base64-encoded sequence
-is_base64() {
-    local str="$1"
-
-    if echo "$str" | base64 -d > /dev/null 2>&1; then
-        return 0
-    fi
-    return 1
 }
 
 # Checks if the given string looks like a Shadowsocks userinfo
@@ -248,38 +234,6 @@ base64_decode() {
 # Generates a unique 16-character ID based on the current timestamp and a random number
 gen_id() {
     printf '%s%s' "$(date +%s)" "$RANDOM" | md5sum | cut -c1-16
-}
-
-# Adds a missing UCI option with the given value if it does not exist
-migration_add_new_option() {
-    local package="$1"
-    local section="$2"
-    local option="$3"
-    local value="$4"
-
-    local current
-    current="$(uci -q get "$package.$section.$option")"
-    if [ -z "$current" ]; then
-        log "Adding missing option '$option' with value '$value'"
-        uci set "$package.$section.$option=$value"
-        uci commit "$package"
-        return 0
-    else
-        return 1
-    fi
-}
-
-# Migrates a configuration key in an OpenWrt config file from old_key_name to new_key_name
-migration_rename_config_key() {
-    local config="$1"
-    local key_type="$2"
-    local old_key_name="$3"
-    local new_key_name="$4"
-
-    if grep -q "$key_type $old_key_name" "$config"; then
-        log "Deprecated $key_type found: $old_key_name migrating to $new_key_name"
-        sed -i "s/$key_type $old_key_name/$key_type $new_key_name/g" "$config"
-    fi
 }
 
 # Download URL to file
