@@ -53,8 +53,8 @@ SB_CLASH_API_CONTROLLER_PORT=9090
 SB_UTLS_FALLBACK_FINGERPRINTS="safari,randomized,edge,firefox,chrome"
 
 ## Lists
-GITHUB_RAW_URL="https://raw.githubusercontent.com/itdoginfo/allow-domains/main"
-SRS_MAIN_URL="https://github.com/itdoginfo/allow-domains/releases/latest/download"
+GITHUB_RAW_URL="https://raw.githubusercontent.com/mistek131995/allow-domains/main"
+SRS_MAIN_URL="https://github.com/mistek131995/allow-domains/releases/latest/download"
 SUBNETS_TWITTER="${GITHUB_RAW_URL}/Subnets/IPv4/twitter.lst"
 SUBNETS_META="${GITHUB_RAW_URL}/Subnets/IPv4/meta.lst"
 SUBNETS_DISCORD="${GITHUB_RAW_URL}/Subnets/IPv4/discord.lst"
