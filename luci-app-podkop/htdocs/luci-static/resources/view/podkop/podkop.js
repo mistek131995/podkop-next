@@ -55,6 +55,130 @@ async function loadPodkopModules() {
   }
 }
 
+function setupCollapsibleSections(rootEl) {
+  if (typeof document === "undefined" || !rootEl || typeof rootEl.querySelector !== "function") {
+    return rootEl;
+  }
+
+  const sectionsContainer = rootEl.querySelector("#cbi-podkop-section");
+  if (!sectionsContainer) {
+    return rootEl;
+  }
+
+  if (!document.getElementById("podkop-collapsible-sections-style")) {
+    const style = document.createElement("style");
+    style.id = "podkop-collapsible-sections-style";
+    style.textContent = `
+      .podkop-section-header {
+        cursor: pointer;
+        user-select: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 0;
+      }
+      .podkop-section-chevron {
+        display: inline-block;
+        font-size: 0.75em;
+        transition: transform 0.15s ease;
+      }
+      .podkop-section-header[aria-expanded="true"] .podkop-section-chevron {
+        transform: rotate(90deg);
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findSectionHeader(node) {
+    const firstChild = node.firstElementChild;
+    if (firstChild && firstChild.tagName === "H3") {
+      return { header: firstChild, insideNode: true };
+    }
+
+    let prev = node.previousElementSibling;
+    while (prev) {
+      if (prev.tagName === "H3" && prev !== sectionsContainer.firstElementChild) {
+        return { header: prev, insideNode: false };
+      }
+      if (prev.hasAttribute("data-section-id")) {
+        break;
+      }
+      prev = prev.previousElementSibling;
+    }
+
+    return null;
+  }
+
+  function setCollapsed(node, header, insideNode, collapsed) {
+    header.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    if (insideNode) {
+      Array.from(node.children).forEach((child) => {
+        if (child !== header) {
+          child.style.display = collapsed ? "none" : "";
+        }
+      });
+    } else {
+      node.style.display = collapsed ? "none" : "";
+    }
+  }
+
+  function enhanceSection(node, defaultCollapsed) {
+    if (node.dataset.podkopCollapsibleReady === "1") {
+      return;
+    }
+
+    const found = findSectionHeader(node);
+    if (!found) {
+      return;
+    }
+
+    node.dataset.podkopCollapsibleReady = "1";
+    const { header, insideNode } = found;
+
+    if (!header.querySelector(".podkop-section-chevron")) {
+      const chevron = document.createElement("span");
+      chevron.className = "podkop-section-chevron";
+      chevron.textContent = "\u25B6";
+      header.prepend(chevron);
+    }
+
+    header.classList.add("podkop-section-header");
+    setCollapsed(node, header, insideNode, defaultCollapsed);
+
+    header.addEventListener("click", (event) => {
+      if (event.target && event.target.closest("button, a, input, select")) {
+        return;
+      }
+      const isExpanded = header.getAttribute("aria-expanded") === "true";
+      setCollapsed(node, header, insideNode, isExpanded);
+    });
+  }
+
+  sectionsContainer
+    .querySelectorAll("[data-section-id]")
+    .forEach((node) => enhanceSection(node, true));
+
+  if (typeof MutationObserver !== "undefined") {
+    const observer = new MutationObserver(() => {
+      sectionsContainer
+        .querySelectorAll("[data-section-id]")
+        .forEach((node) => {
+          if (node.dataset.podkopCollapsibleReady !== "1") {
+            enhanceSection(node, false);
+          } else if (node.querySelector(".cbi-input-invalid, .cbi-value-error")) {
+            const found = findSectionHeader(node);
+            if (found) {
+              setCollapsed(node, found.header, found.insideNode, false);
+            }
+          }
+        });
+    });
+    observer.observe(sectionsContainer, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  }
+
+  return rootEl;
+}
+
 const EntryPoint = {
   async render() {
     const { main, settings, section, dashboard, diagnostic } =
@@ -135,7 +259,8 @@ const EntryPoint = {
     // Inject core service
     main.coreService();
 
-    return podkopMap.render();
+    const rendered = await podkopMap.render();
+    return setupCollapsibleSections(rendered);
   },
 };
 
