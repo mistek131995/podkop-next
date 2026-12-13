@@ -53,28 +53,24 @@ sing_box_cm_configure_log() {
 #   config: string (JSON), sing-box configuration to modify
 #   final: string, default dns server tag
 #   strategy: string, default domain strategy for resolving the domain names
-#   independent_cache: boolean, whether to use an independent DNS cache
 # Outputs:
 #   Writes updated JSON configuration to stdout
 # Example:
-#   CONFIG=$(sing_box_cm_configure_dns "$CONFIG" "direct-out" "ipv4_only" true)
+#   CONFIG=$(sing_box_cm_configure_dns "$CONFIG" "direct-out" "ipv4_only")
 #######################################
 sing_box_cm_configure_dns() {
     local config="$1"
     local final="$2"
     local strategy="$3"
-    local independent_cache="$4"
 
     echo "$config" | jq \
         --arg final "$final" \
         --arg strategy "$strategy" \
-        --argjson independent_cache "$independent_cache" \
         '.dns = {
 			servers: (.dns.servers // []),
 			rules: (.dns.rules // []),
 			final: $final,
-			strategy: $strategy,
-			independent_cache: $independent_cache
+			strategy: $strategy
 		}'
 
 }

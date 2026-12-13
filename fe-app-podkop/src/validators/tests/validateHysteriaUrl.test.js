@@ -19,6 +19,10 @@ const validUrls = [
     'Obfs + password',
     'hysteria2://mypassword@1.1.1.1:8443/?obfs=salamander&obfs-password=abc123#hy2-obfs',
   ],
+  [
+    'Obfs gecko + password',
+    'hy2://testuser:testpass@192.0.2.1:1935/?sni=example.com&insecure=1&obfs=gecko&obfs-password=testsecret#Gecko',
+  ],
 
   // All params
   [
