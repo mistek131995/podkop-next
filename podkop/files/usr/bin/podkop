@@ -224,22 +224,12 @@ start() {
     if [ "$dont_touch_dhcp" -eq 0 ]; then
         dnsmasq_configure
     fi
-
-    uci_set "podkop" "settings" "shutdown_correctly" 0
-    uci commit "podkop" && config_load "$PODKOP_CONFIG"
 }
 
 stop() {
-    local dont_touch_dhcp
-    config_get_bool dont_touch_dhcp "settings" "dont_touch_dhcp" 0
-    if [ "$dont_touch_dhcp" -eq 0 ]; then
-        dnsmasq_restore
-    fi
+    dnsmasq_restore
 
     stop_main
-
-    uci_set "podkop" "settings" "shutdown_correctly" 1
-    uci commit "podkop" && config_load "$PODKOP_CONFIG"
 }
 
 reload() {
@@ -384,18 +374,42 @@ backup_dnsmasq_config_option() {
     fi
 }
 
+dnsmasq_is_managed_by_podkop() {
+    local podkop_managed current_servers backup_servers backup_noresolv backup_cachesize
+    podkop_managed="$(uci_get "dhcp" "@dnsmasq[0]" "podkop_managed")"
+    [ "$podkop_managed" = "1" ] && return 0
+
+    current_servers="$(uci_get "dhcp" "@dnsmasq[0]" "server")"
+    [ "$current_servers" = "$SB_DNS_INBOUND_ADDRESS" ] || return 1
+
+    backup_servers="$(uci_get "dhcp" "@dnsmasq[0]" "podkop_server")"
+    [ -n "$backup_servers" ] && return 0
+
+    backup_noresolv="$(uci_get "dhcp" "@dnsmasq[0]" "podkop_noresolv")"
+    [ -n "$backup_noresolv" ] && return 0
+
+    backup_cachesize="$(uci_get "dhcp" "@dnsmasq[0]" "podkop_cachesize")"
+    [ -n "$backup_cachesize" ] && return 0
+
+    local dont_touch_dhcp
+    config_get_bool dont_touch_dhcp "settings" "dont_touch_dhcp" 0
+    [ "$dont_touch_dhcp" -eq 0 ]
+}
+
 dnsmasq_configure() {
-    local shutdown_correctly
-    config_get shutdown_correctly "settings" "shutdown_correctly"
-    if [ "$shutdown_correctly" -eq 0 ]; then
-        log "Previous shutdown of podkop was not correct, reconfiguration of dnsmasq is not required"
+    if dnsmasq_is_managed_by_podkop; then
+        log "dnsmasq is already configured for podkop, reconfiguration is not required"
         return 0
     fi
 
+    local current_servers server
     log "Backup dnsmasq configuration"
+    uci_remove "dhcp" "@dnsmasq[0]" "podkop_server"
+    uci_remove "dhcp" "@dnsmasq[0]" "podkop_noresolv"
+    uci_remove "dhcp" "@dnsmasq[0]" "podkop_cachesize"
     current_servers="$(uci_get "dhcp" "@dnsmasq[0]" "server")"
     if [ -n "$current_servers" ]; then
-        for server in $(uci_get "dhcp" "@dnsmasq[0]" "server"); do
+        for server in $current_servers; do
             if [ "$server" != "$SB_DNS_INBOUND_ADDRESS" ]; then
                 uci_add_list "dhcp" "@dnsmasq[0]" "podkop_server" "$server"
             fi
@@ -410,6 +424,7 @@ dnsmasq_configure() {
     uci_add_list "dhcp" "@dnsmasq[0]" "server" "$SB_DNS_INBOUND_ADDRESS"
     uci_set "dhcp" "@dnsmasq[0]" "noresolv" 1
     uci_set "dhcp" "@dnsmasq[0]" "cachesize" 0
+    uci_set "dhcp" "@dnsmasq[0]" "podkop_managed" 1
     uci_commit "dhcp"
 
     /etc/init.d/dnsmasq restart
@@ -417,14 +432,12 @@ dnsmasq_configure() {
 
 dnsmasq_restore() {
     log "Restoring the dnsmasq configuration"
-    local shutdown_correctly
-    config_get shutdown_correctly "settings" "shutdown_correctly"
-    if [ "$shutdown_correctly" -eq 1 ]; then
-        log "Previous shutdown of podkop was correct, reconfiguration of dnsmasq is not required"
+    if ! dnsmasq_is_managed_by_podkop; then
+        log "dnsmasq was not configured by podkop, skipping restore" "debug"
         return 0
     fi
 
-    local cachesize noresolv backup_servers resolvfile
+    local cachesize noresolv backup_servers resolvfile existing_resolvfile server
     log "Restoring cachesize" "debug"
     cachesize="$(uci_get "dhcp" "@dnsmasq[0]" "podkop_cachesize")"
     if [ -z "$cachesize" ]; then
@@ -447,23 +460,23 @@ dnsmasq_restore() {
     log "Restoring DNS servers" "debug"
     uci_remove "dhcp" "@dnsmasq[0]" "server"
     resolvfile="/tmp/resolv.conf.d/resolv.conf.auto"
+    existing_resolvfile="$(uci_get "dhcp" "@dnsmasq[0]" "resolvfile")"
     backup_servers="$(uci_get "dhcp" "@dnsmasq[0]" "podkop_server")"
     if [ -n "$backup_servers" ]; then
         for server in $backup_servers; do
             uci_add_list "dhcp" "@dnsmasq[0]" "server" "$server"
         done
         uci_remove "dhcp" "@dnsmasq[0]" "podkop_server"
-    elif file_exists "$resolvfile"; then
-        log "Backup DNS servers not found, using default resolvfile" "debug"
-        uci_set "dhcp" "@dnsmasq[0]" "resolvfile" "$resolvfile"
-        if [ -n "$noresolv" ] && [ "$noresolv" -eq 1 ]; then
-            log "Disabling noresolv option to use system resolvfile" "debug"
-            uci_set "dhcp" "@dnsmasq[0]" "noresolv" 0
+    elif [ -n "$existing_resolvfile" ] || file_exists "$resolvfile"; then
+        if [ -z "$existing_resolvfile" ]; then
+            log "Backup DNS servers not found, using default resolvfile" "debug"
+            uci_set "dhcp" "@dnsmasq[0]" "resolvfile" "$resolvfile"
         fi
     else
         log "Backup DNS servers and default resolvfile not found, possible resolving issues" "warn"
     fi
 
+    uci_remove "dhcp" "@dnsmasq[0]" "podkop_managed"
     uci_commit "dhcp"
 
     /etc/init.d/dnsmasq restart
