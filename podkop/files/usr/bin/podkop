@@ -31,6 +31,35 @@ check_required_file "$PODKOP_LIB/rulesets.sh"
 . "$PODKOP_LIB/logging.sh"
 . "$PODKOP_LIB/rulesets.sh"
 
+# start, stop, reload and restart run one at a time: a second call waits for the first one
+# to finish. The lock is held until the process exits; children that outlive it (the
+# background list update) close the descriptor.
+podkop_lock() {
+    if ! command -v flock > /dev/null 2>&1; then
+        log "Package 'flock' is not installed. Aborted." "error"
+        exit 1
+    fi
+
+    mkdir -p "${PODKOP_LOCK_FILE%/*}" || {
+        log "Failed to create lock directory for $PODKOP_LOCK_FILE. Aborted." "error"
+        exit 1
+    }
+    exec 9> "$PODKOP_LOCK_FILE" || {
+        log "Failed to open lock file $PODKOP_LOCK_FILE. Aborted." "error"
+        exit 1
+    }
+    flock 9 || {
+        log "Failed to acquire lock on $PODKOP_LOCK_FILE. Aborted." "error"
+        exit 1
+    }
+}
+
+case "$1" in
+start | stop | reload | restart)
+    podkop_lock
+    ;;
+esac
+
 config_load "$PODKOP_CONFIG"
 
 check_requirements() {
@@ -193,16 +222,6 @@ podkop_has_leftovers() {
     [ -n "$(ls -A "$TMP_RULESET_FOLDER" 2> /dev/null)" ] && return 0
     [ -f "$PODKOP_LIST_UPDATE_PID_FILE" ] && kill -0 "$(cat "$PODKOP_LIST_UPDATE_PID_FILE")" 2> /dev/null && return 0
     return 1
-}
-
-# start, stop, reload and restart run one at a time: a second call waits for the first one
-# to finish. The lock is held until the process exits; children that outlive it (the
-# background list update) close the descriptor.
-podkop_lock() {
-    command -v flock > /dev/null 2>&1 || return 0
-    mkdir -p "${PODKOP_LOCK_FILE%/*}"
-    exec 9> "$PODKOP_LOCK_FILE"
-    flock 9
 }
 
 start() {
@@ -2784,19 +2803,15 @@ EOF
 
 case "$1" in
 start)
-    podkop_lock
     start
     ;;
 stop)
-    podkop_lock
     stop
     ;;
 reload)
-    podkop_lock
     reload
     ;;
 restart)
-    podkop_lock
     restart
     ;;
 main)
