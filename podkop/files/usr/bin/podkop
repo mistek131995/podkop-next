@@ -1728,7 +1728,17 @@ get_service_listen_address() {
 nft_list_all_traffic_from_ip() {
     local ip="$1"
 
-    if ! nft list chain inet "$NFT_TABLE_NAME" mangle | grep -q "ip saddr $ip"; then
+    if ! nft list chain inet "$NFT_TABLE_NAME" mangle | awk -v target="$ip" '
+        {
+            for (i = 1; i <= NF - 2; i++) {
+                if ($i == "ip" && $(i + 1) == "saddr" && $(i + 2) == target) {
+                    found = 1
+                    exit
+                }
+            }
+        }
+        END { exit !found }
+    '; then
         nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip saddr "$ip" \
             meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
         nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip saddr "$ip" \
@@ -1738,6 +1748,24 @@ nft_list_all_traffic_from_ip() {
 }
 
 # Diagnotics
+mask_sing_box_config() {
+    local config_path="$1"
+
+    jq '
+    walk(
+        if type == "object" then
+            with_entries(
+                if .key == "uuid" or .key == "server" or .key == "server_name" or
+                   .key == "password" or .key == "public_key" or .key == "private_key" or
+                   .key == "short_id" or .key == "fingerprint" or .key == "server_port" or
+                   .key == "secret" then
+                    .value = "MASKED"
+                else . end
+            )
+        else . end
+    )' "$config_path"
+}
+
 check_proxy() {
     local sing_box_config_path
     config_get sing_box_config_path "settings" "config_path"
@@ -1759,30 +1787,7 @@ check_proxy() {
         return 1
     fi
 
-    jq '
-    walk(
-        if type == "object" then
-            with_entries(
-                if .key == "uuid" then
-                    .value = "MASKED"
-                elif .key == "server" then
-                    .value = "MASKED"
-                elif .key == "server_name" then
-                    .value = "MASKED"
-                elif .key == "password" then
-                    .value = "MASKED"
-                elif .key == "public_key" then
-                    .value = "MASKED"
-                elif .key == "short_id" then
-                    .value = "MASKED"
-                elif .key == "fingerprint" then
-                    .value = "MASKED"
-                elif .key == "server_port" then
-                    .value = "MASKED"
-                else . end
-            )
-        else . end
-    )' "$sing_box_config_path"
+    mask_sing_box_config "$sing_box_config_path"
 
     nolog "Checking proxy connection..."
 
@@ -1920,30 +1925,7 @@ show_sing_box_config() {
         return 1
     fi
 
-    jq '
-    walk(
-        if type == "object" then
-            with_entries(
-                if .key == "uuid" then
-                    .value = "MASKED"
-                elif .key == "server" then
-                    .value = "MASKED"
-                elif .key == "server_name" then
-                    .value = "MASKED"
-                elif .key == "password" then
-                    .value = "MASKED"
-                elif .key == "public_key" then
-                    .value = "MASKED"
-                elif .key == "short_id" then
-                    .value = "MASKED"
-                elif .key == "fingerprint" then
-                    .value = "MASKED"
-                elif .key == "server_port" then
-                    .value = "MASKED"
-                else . end
-            )
-        else . end
-    )' "$sing_box_config_path"
+    mask_sing_box_config "$sing_box_config_path"
 }
 
 show_config() {
@@ -2685,21 +2667,42 @@ global_check() {
     print_global "📄 WAN config"
     if uci show network.wan > /dev/null 2>&1; then
         awk '
-            /^config / {
-                p = ($2 == "interface" && $3 == "'\''wan'\''")
+            function unquote(s) {
+                gsub(/^["'\'']|["'\'']$/, "", s)
+                return s
+            }
+            function flush_wan(    i, line, f1, f2) {
+                for (i = 1; i <= n; i++) {
+                    line = lines[i]
+                    split(line, f)
+                    f1 = f[1]
+                    f2 = unquote(f[2])
+                    if (f1 == "option" && (f2 == "password" ||
+                        (proto == "pppoe" && f2 == "username") ||
+                        (proto == "static" && (f2 == "ipaddr" || f2 == "netmask" || f2 == "gateway")))) {
+                        print "        option", f[2], "'\''******'\''"
+                    } else {
+                        print line
+                    }
+                }
+                n = 0
                 proto = ""
+                delete lines
+            }
+            $1 == "config" {
+                if (p) flush_wan()
+                p = (unquote($2) == "interface" && unquote($3) == "wan")
+                proto = ""
+                n = 0
             }
             p {
-                if ($1 == "option" && $2 == "proto") {
-                    proto = $3
-                    print
-                } else if (proto == "'\''static'\''" && $1 == "option" && ($2 == "ipaddr" || $2 == "netmask" || $2 == "gateway")) {
-                    print "        option", $2, "'\''******'\''"
-                } else if (proto == "'\''pppoe'\''" && $1 == "option" && ($2 == "username" || $2 == "password")) {
-                    print "        option", $2, "'\''******'\''"
-                } else {
-                    print
+                lines[++n] = $0
+                if ($1 == "option" && unquote($2) == "proto") {
+                    proto = unquote($3)
                 }
+            }
+            END {
+                if (p) flush_wan()
             }
         ' /etc/config/network
     else

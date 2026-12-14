@@ -515,7 +515,7 @@ function validateHysteria2Url(url) {
           valid: false,
           message: _("Invalid HY2 URL: insecure must be 0 or 1")
         };
-      const validObfsTypes = ["none", "salamander"];
+      const validObfsTypes = ["none", "salamander", "gecko"];
       if (paramsKeys.includes("obfs") && !validObfsTypes.includes(params.obfs))
         return {
           valid: false,
@@ -1603,6 +1603,10 @@ function coreService() {
 }
 
 // src/podkop/services/socket.service.ts
+function sanitizeSocketUrl(url) {
+  const queryIndex = url.indexOf("?");
+  return queryIndex === -1 ? url : url.slice(0, queryIndex);
+}
 var SocketManager = class _SocketManager {
   constructor() {
     this.sockets = /* @__PURE__ */ new Map();
@@ -1625,7 +1629,7 @@ var SocketManager = class _SocketManager {
       } catch (err) {
         logger.error(
           "[SOCKET]",
-          `resetAll: failed to close socket ${url}`,
+          `resetAll: failed to close socket ${sanitizeSocketUrl(url)}`,
           err
         );
       }
@@ -1638,13 +1642,14 @@ var SocketManager = class _SocketManager {
   }
   connect(url) {
     if (this.sockets.has(url)) return;
+    const safeUrl = sanitizeSocketUrl(url);
     let ws;
     try {
       ws = new WebSocket(url);
     } catch (err) {
       logger.error(
         "[SOCKET]",
-        `failed to construct WebSocket for ${url}:`,
+        `failed to construct WebSocket for ${safeUrl}:`,
         err
       );
       this.triggerError(url, err instanceof Event ? err : String(err));
@@ -1656,7 +1661,7 @@ var SocketManager = class _SocketManager {
     this.errorListeners.set(url, /* @__PURE__ */ new Set());
     ws.addEventListener("open", () => {
       this.connected.set(url, true);
-      logger.info("[SOCKET]", "Connected to", url);
+      logger.info("[SOCKET]", "Connected to", safeUrl);
     });
     ws.addEventListener("message", (event) => {
       const handlers = this.listeners.get(url);
@@ -1665,18 +1670,18 @@ var SocketManager = class _SocketManager {
           try {
             handler(event.data);
           } catch (err) {
-            logger.error("[SOCKET]", `Handler error for ${url}:`, err);
+            logger.error("[SOCKET]", `Handler error for ${safeUrl}:`, err);
           }
         }
       }
     });
     ws.addEventListener("close", () => {
       this.connected.set(url, false);
-      logger.warn("[SOCKET]", `Disconnected: ${url}`);
+      logger.warn("[SOCKET]", `Disconnected: ${safeUrl}`);
       this.triggerError(url, "Connection closed");
     });
     ws.addEventListener("error", (err) => {
-      logger.error("[SOCKET]", `Socket error for ${url}:`, err);
+      logger.error("[SOCKET]", `Socket error for ${safeUrl}:`, err);
       this.triggerError(url, err);
     });
   }
@@ -1707,7 +1712,7 @@ var SocketManager = class _SocketManager {
     if (ws && this.connected.get(url)) {
       ws.send(typeof data === "string" ? data : JSON.stringify(data));
     } else {
-      logger.warn("[SOCKET]", `Cannot send: not connected to ${url}`);
+      logger.warn("[SOCKET]", `Cannot send: not connected to ${sanitizeSocketUrl(url)}`);
       this.triggerError(url, "Not connected");
     }
   }
@@ -1733,7 +1738,7 @@ var SocketManager = class _SocketManager {
         try {
           cb(err);
         } catch (e) {
-          logger.error("[SOCKET]", `Error handler threw for ${url}:`, e);
+          logger.error("[SOCKET]", `Error handler threw for ${sanitizeSocketUrl(url)}:`, e);
         }
       }
     }

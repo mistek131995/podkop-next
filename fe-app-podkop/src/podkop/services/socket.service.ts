@@ -1,5 +1,10 @@
 import { logger } from './logger.service';
 
+function sanitizeSocketUrl(url: string): string {
+  const queryIndex = url.indexOf('?');
+  return queryIndex === -1 ? url : url.slice(0, queryIndex);
+}
+
 // eslint-disable-next-line
 type Listener = (data: any) => void;
 type ErrorListener = (error: Event | string) => void;
@@ -32,7 +37,7 @@ class SocketManager {
       } catch (err) {
         logger.error(
           '[SOCKET]',
-          `resetAll: failed to close socket ${url}`,
+          `resetAll: failed to close socket ${sanitizeSocketUrl(url)}`,
           err,
         );
       }
@@ -48,6 +53,7 @@ class SocketManager {
   connect(url: string): void {
     if (this.sockets.has(url)) return;
 
+    const safeUrl = sanitizeSocketUrl(url);
     let ws: WebSocket;
 
     try {
@@ -55,7 +61,7 @@ class SocketManager {
     } catch (err) {
       logger.error(
         '[SOCKET]',
-        `failed to construct WebSocket for ${url}:`,
+        `failed to construct WebSocket for ${safeUrl}:`,
         err,
       );
       this.triggerError(url, err instanceof Event ? err : String(err));
@@ -69,7 +75,7 @@ class SocketManager {
 
     ws.addEventListener('open', () => {
       this.connected.set(url, true);
-      logger.info('[SOCKET]', 'Connected to', url);
+      logger.info('[SOCKET]', 'Connected to', safeUrl);
     });
 
     ws.addEventListener('message', (event) => {
@@ -79,7 +85,7 @@ class SocketManager {
           try {
             handler(event.data);
           } catch (err) {
-            logger.error('[SOCKET]', `Handler error for ${url}:`, err);
+            logger.error('[SOCKET]', `Handler error for ${safeUrl}:`, err);
           }
         }
       }
@@ -87,12 +93,12 @@ class SocketManager {
 
     ws.addEventListener('close', () => {
       this.connected.set(url, false);
-      logger.warn('[SOCKET]', `Disconnected: ${url}`);
+      logger.warn('[SOCKET]', `Disconnected: ${safeUrl}`);
       this.triggerError(url, 'Connection closed');
     });
 
     ws.addEventListener('error', (err) => {
-      logger.error('[SOCKET]', `Socket error for ${url}:`, err);
+      logger.error('[SOCKET]', `Socket error for ${safeUrl}:`, err);
       this.triggerError(url, err);
     });
   }
@@ -128,7 +134,7 @@ class SocketManager {
     if (ws && this.connected.get(url)) {
       ws.send(typeof data === 'string' ? data : JSON.stringify(data));
     } else {
-      logger.warn('[SOCKET]', `Cannot send: not connected to ${url}`);
+      logger.warn('[SOCKET]', `Cannot send: not connected to ${sanitizeSocketUrl(url)}`);
       this.triggerError(url, 'Not connected');
     }
   }
@@ -157,7 +163,7 @@ class SocketManager {
         try {
           cb(err);
         } catch (e) {
-          logger.error('[SOCKET]', `Error handler threw for ${url}:`, e);
+          logger.error('[SOCKET]', `Error handler threw for ${sanitizeSocketUrl(url)}:`, e);
         }
       }
     }
