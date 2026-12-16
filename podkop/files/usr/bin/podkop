@@ -936,9 +936,14 @@ sing_box_configure_route() {
         config_list_foreach "settings" "routing_excluded_ips" exclude_source_ip_from_routing_handler "$rule_tag"
     fi
 
+    local _routing_config_error=0
     config_foreach include_source_ips_in_routing_handler "section"
 
     config_foreach configure_routing_for_section_lists "section"
+    if [ "$_routing_config_error" -ne 0 ]; then
+        log "Failed to configure routing rules. Aborted." "fatal"
+        exit 1
+    fi
 }
 
 include_source_ips_in_routing_handler() {
@@ -1057,22 +1062,34 @@ configure_routing_for_section_lists() {
 
     if [ "$user_domain_list_type" != "disabled" ]; then
         log "Processing user domains routing rules for '$section' section"
-        configure_user_domain_list "$section" "$route_rule_tag"
+        configure_user_domain_list "$section" "$route_rule_tag" || {
+            _routing_config_error=1
+            return 1
+        }
     fi
 
     if [ "$user_subnet_list_type" != "disabled" ]; then
         log "Processing user subnets routing rules for '$section' section"
-        configure_user_subnet_list "$section" "$route_rule_tag"
+        configure_user_subnet_list "$section" "$route_rule_tag" || {
+            _routing_config_error=1
+            return 1
+        }
     fi
 
     if [ -n "$local_domain_lists" ]; then
         log "Processing local domains routing rules for '$section' section"
-        configure_local_domain_lists "$section" "$route_rule_tag"
+        configure_local_domain_lists "$section" "$route_rule_tag" || {
+            _routing_config_error=1
+            return 1
+        }
     fi
 
     if [ -n "$local_subnet_lists" ]; then
         log "Processing local subnets routing rules for '$section' section"
-        configure_local_subnet_lists "$section" "$route_rule_tag"
+        configure_local_subnet_lists "$section" "$route_rule_tag" || {
+            _routing_config_error=1
+            return 1
+        }
     fi
 
     if [ -n "$remote_domain_lists" ]; then
@@ -1085,6 +1102,10 @@ configure_routing_for_section_lists() {
         log "Processing remote subnets routing rules for '$section' section"
         config_list_foreach "$section" "remote_subnet_lists" configure_remote_domain_or_subnet_list_handler \
             "subnets" "$section" "$route_rule_tag"
+    fi
+
+    if [ "${_routing_config_error:-0}" -ne 0 ]; then
+        return 1
     fi
 
     if [ "$resolve_real_ip_for_routing" -eq 1 ]; then
@@ -1145,6 +1166,10 @@ prepare_source_ruleset() {
             ;;
         esac
         ;;
+    *)
+        log "Failed to create source rule set $ruleset_filepath" "error"
+        return 1
+        ;;
     esac
 }
 
@@ -1152,7 +1177,7 @@ configure_user_domain_list() {
     local section="$1"
     local route_rule_tag="$2"
 
-    prepare_source_ruleset "$section" "user" "domains" "$route_rule_tag"
+    prepare_source_ruleset "$section" "user" "domains" "$route_rule_tag" || return 1
 
     local user_domain_list_type items json_array
     config_get user_domain_list_type "$section" "user_domain_list_type"
@@ -1170,7 +1195,7 @@ configure_user_subnet_list() {
     local section="$1"
     local route_rule_tag="$2"
 
-    prepare_source_ruleset "$section" "user" "subnets" "$route_rule_tag"
+    prepare_source_ruleset "$section" "user" "subnets" "$route_rule_tag" || return 1
 
     local user_subnet_list_type items json_array
     config_get user_subnet_list_type "$section" "user_subnet_list_type"
@@ -1181,7 +1206,7 @@ configure_user_subnet_list() {
 
     items="$(parse_domain_or_subnet_string_to_commas_string "$items" "subnets")"
     json_array="$(comma_string_to_json_array "$items")"
-    patch_source_ruleset_rules "$ruleset_filepath" "ip_cidr" "$json_array"
+    patch_source_ruleset_rules "$ruleset_filepath" "ip_cidr" "$json_array" || return 1
     nft_add_set_elements "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" "$items"
 }
 
@@ -1189,9 +1214,11 @@ configure_local_domain_lists() {
     local section="$1"
     local route_rule_tag="$2"
 
-    prepare_source_ruleset "$section" "local" "domains" "$route_rule_tag"
+    prepare_source_ruleset "$section" "local" "domains" "$route_rule_tag" || return 1
 
     config_list_foreach "$section" "local_domain_lists" import_local_domain_list_handler "$ruleset_filepath"
+    [ "${_routing_config_error:-0}" -ne 0 ] && return 1
+    return 0
 }
 
 import_local_domain_list_handler() {
@@ -1200,19 +1227,25 @@ import_local_domain_list_handler() {
 
     if ! file_exists "$local_domain_list_filepath"; then
         log "Local domain list file $local_domain_list_filepath not found" "error"
+        _routing_config_error=1
         return 1
     fi
 
-    import_plain_domain_list_to_local_source_ruleset_chunked "$local_domain_list_filepath" "$ruleset_filepath"
+    import_plain_domain_list_to_local_source_ruleset_chunked "$local_domain_list_filepath" "$ruleset_filepath" || {
+        _routing_config_error=1
+        return 1
+    }
 }
 
 configure_local_subnet_lists() {
     local section="$1"
     local route_rule_tag="$2"
 
-    prepare_source_ruleset "$section" "local" "subnets" "$route_rule_tag"
+    prepare_source_ruleset "$section" "local" "subnets" "$route_rule_tag" || return 1
 
     config_list_foreach "$section" "local_subnet_lists" import_local_subnets_list_handler "$ruleset_filepath"
+    [ "${_routing_config_error:-0}" -ne 0 ] && return 1
+    return 0
 }
 
 import_local_subnets_list_handler() {
@@ -1221,10 +1254,14 @@ import_local_subnets_list_handler() {
 
     if ! file_exists "$local_subnet_list_filepath"; then
         log "Local subnet list file $local_subnet_list_filepath not found" "error"
+        _routing_config_error=1
         return 1
     fi
 
-    import_plain_subnet_list_to_local_source_ruleset_chunked "$local_subnet_list_filepath" "$ruleset_filepath"
+    import_plain_subnet_list_to_local_source_ruleset_chunked "$local_subnet_list_filepath" "$ruleset_filepath" || {
+        _routing_config_error=1
+        return 1
+    }
     nft_add_set_elements_from_file_chunked "$local_subnet_list_filepath" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
 }
 
@@ -1260,7 +1297,10 @@ configure_remote_domain_or_subnet_list_handler() {
         esac
         ;;
     *)
-        prepare_source_ruleset "$section" "remote" "$type" "$route_rule_tag"
+        prepare_source_ruleset "$section" "remote" "$type" "$route_rule_tag" || {
+            _routing_config_error=1
+            return 1
+        }
         ;;
     esac
 }

@@ -1526,7 +1526,12 @@ sing_box_cm_save_config_to_file() {
 
     echo "$config" | jq \
         --arg tag "$SERVICE_TAG" \
+        --arg tproxy_inbound "${SB_TPROXY_INBOUND_TAG:-tproxy-in}" \
         'del(.dns.rules[]? | select(.action == "route" and del(.action, .server, .rewrite_ttl, .[$tag]) == {})) |
+        del(.route.rules[]? | select(
+            ((.action == "reject" or .action == "route") and .inbound == $tproxy_inbound and del(.action, .inbound, .outbound, .[$tag]) == {}) or
+            (.action == "resolve" and ((.rule_set // []) | length == 0) and del(.action, .rule_set, .server, .[$tag]) == {})
+        )) |
         walk(if type == "object" then del(.[$tag]) else . end)' \
         > "$filepath"
 }
